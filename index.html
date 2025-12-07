@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🍽️ Gemini Анализатор ПП-Рецептов</title>
+    
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #e9ecef;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            min-height: 100vh;
+        }
+
+        .container {
+            background: #ffffff;
+            padding: 30px;
+            border-radius: 16px;
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.1);
+            width: 100%;
+            max-width: 750px;
+        }
+
+        h1 {
+            color: #343a40;
+            text-align: center;
+            margin-bottom: 25px;
+        }
+
+        textarea {
+            width: 100%;
+            min-height: 250px;
+            padding: 15px;
+            margin-bottom: 20px;
+            border: 2px solid #ced4da;
+            border-radius: 10px;
+            box-sizing: border-box;
+            font-size: 16px;
+            resize: vertical;
+            transition: border-color 0.3s;
+        }
+
+        textarea:focus {
+            border-color: #007bff;
+            outline: none;
+        }
+
+        button {
+            width: 100%;
+            background-color: #28a745; 
+            color: white;
+            padding: 15px 20px;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            font-size: 18px;
+            font-weight: bold;
+            transition: background-color 0.3s, transform 0.1s;
+        }
+
+        button:hover {
+            background-color: #218838;
+        }
+
+        button:active {
+            transform: translateY(1px);
+        }
+
+        #results {
+            margin-top: 30px;
+            padding-top: 20px;
+        }
+
+        #results h2 {
+            color: #007bff;
+            border-bottom: 2px solid #007bff;
+            padding-bottom: 5px;
+        }
+
+        #nutrition-data {
+            background-color: #f8f9fa;
+            padding: 20px;
+            border-radius: 10px;
+            border: 1px solid #e9ecef;
+            white-space: pre-wrap; 
+            font-family: monospace;
+            font-size: 15px;
+            line-height: 1.6;
+            color: #dc3545; /* Цвет для ошибок */
+        }
+
+        .hidden {
+            display: none;
+        }
+
+        #loading {
+            text-align: center;
+            color: #6c757d;
+            font-style: italic;
+            margin: 20px 0;
+            padding: 10px;
+            background-color: #e9ecef;
+            border-radius: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🍽️ Анализатор ПП-Рецептов</h1>
+        
+        <textarea id="recipe-text" placeholder="Вставьте сюда текст вашего рецепта (ингредиенты и шаги), например: 'Ингредиенты: 100г куриной грудки, 50г риса, 10г оливкового масла. Приготовление: Отварить рис, обжарить курицу на масле.'"></textarea>
+        
+        <button id="analyze-btn">Анализировать Рецепт</button>
+
+        <div id="loading" class="hidden">Загрузка... Пожалуйста, подождите.</div>
+
+        <div id="results" class="hidden">
+            <h2>📊 Пищевая Ценность</h2>
+            <pre id="nutrition-data"></pre>
+        </div>
+    </div>
+    
+    <script src="https://unpkg.com/@google/genai@0.1.0/dist/gemini-sdk.umd.js"></script>
+    
+    <script>
+        // ВАШ КЛЮЧ API ВСТРОЕН ЗДЕСЬ
+        const API_KEY = 'AIzaSyAMPYXCJlKC4CQKWKXImA8JbZg_DWhIEaM'; 
+
+        document.getElementById('analyze-btn').addEventListener('click', analyzeRecipe);
+
+        // Получаем класс Gemini SDK. Используем 'window.Gemini' для UMD-сборки CDN.
+        const GoogleGenAI = window.Gemini && window.Gemini.GoogleGenAI;
+
+        if (!GoogleGenAI) {
+            console.error("SDK Gemini не загружен. Проверьте подключение скрипта CDN.");
+        }
+
+        async function analyzeRecipe() {
+            const recipeTextarea = document.getElementById('recipe-text');
+            const recipeText = recipeTextarea.value.trim();
+
+            const resultsDiv = document.getElementById('results');
+            const loadingDiv = document.getElementById('loading');
+            const nutritionDataPre = document.getElementById('nutrition-data');
+            
+            // --- Валидация и проверка SDK ---
+            if (!GoogleGenAI) {
+                 nutritionDataPre.textContent = 'Критическая ошибка: SDK Gemini не загружен. Проверьте ваше интернет-соединение или адрес CDN.';
+                 resultsDiv.classList.remove('hidden');
+                 return;
+            }
+
+            if (!recipeText) {
+                alert('Пожалуйста, вставьте текст рецепта для анализа.');
+                recipeTextarea.focus();
+                return;
+            }
+            
+            // --- Инициализация и UI ---
+            // Установим красный цвет для ошибок (на случай, если данные не будут получены)
+            nutritionDataPre.style.color = '#dc3545'; 
+            resultsDiv.classList.add('hidden');
+            loadingDiv.classList.remove('hidden');
+            nutritionDataPre.textContent = '';
+            
+            // Инициализируем Gemini с встроенным ключом
+            const ai = new GoogleGenAI({ apiKey: API_KEY });
+
+            // Инструкции для модели
+            const systemInstruction = `Ты - эксперт по питанию. Проанализируй предоставленный рецепт и извлеки следующие данные о пищевой ценности. 
+            Рассчитай данные (калории, БЖУ, клетчатка) **на все блюдо**. 
+            
+            Ответь в структурированном текстовом формате, используя заголовки, двоеточия и единицы измерения, **БЕЗ ЛИШНЕГО ВВЕДЕНИЯ И ЗАКЛЮЧЕНИЯ**.
+
+            Требуемый формат:
+            Калории (ккал): [Число ккал]
+            Белки (г): [Число г]
+            Жиры (г): [Число г]
+            Углеводы (г): [Число г]
+            Клетчатка (г): [Число г]
+            Дополнительные Примечания: [Краткий комментарий о пользе или особенностях блюда]
+            `;
+
+            try {
+                const response = await ai.models.generateContent({
+                    model: 'gemini-2.5-flash',
+                    contents: recipeText,
+                    config: {
+                        systemInstruction: systemInstruction,
+                    },
+                });
+
+                // Если запрос успешен, устанавливаем цвет текста по умолчанию
+                nutritionDataPre.style.color = '#343a40'; 
+                
+                // Отображение ответа
+                nutritionDataPre.textContent = response.text;
+                resultsDiv.classList.remove('hidden');
+
+            } catch (error) {
+                console.error('Ошибка вызова Gemini API:', error);
+                
+                // Отображение ошибки для пользователя
+                nutritionDataPre.textContent = `Ошибка API: Не удалось получить данные. Вероятные причины: неверный API-ключ, или проблема с CORS/сетью. 
+                
+                Подробности ошибки (для диагностики): ${error.message}`;
+                resultsDiv.classList.remove('hidden');
+            } finally {
+                loadingDiv.classList.add('hidden');
+            }
+        }
+    </script>
+</body>
+</html>
